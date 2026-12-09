@@ -1,6 +1,10 @@
 
 import React, { useState } from 'react';
 import { BarChart, PieChart, LineChart } from 'react-native-chart-kit';
+import {
+  SafeAreaProvider,
+  SafeAreaView,
+} from 'react-native-safe-area-context';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
 import { fetch as expoFetch } from 'expo/fetch';
@@ -44,7 +48,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
-  SafeAreaView,
+
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -338,212 +342,275 @@ export default function App() {
   // REGISTRATION FUNCTION
   // ========================================
 
-  const handleRegister = async () => {
-    if (isSubmitting) return;
+  
+const handleRegister = async () => {
+  if (isSubmitting) return;
 
-    if (
-      !fullName.trim() ||
-      !email.trim() ||
-      !phone.trim() ||
-      !password ||
-      !confirmPassword
-    ) {
-      Alert.alert(
-        'Missing information',
-        'Please complete all registration fields.'
-      );
-
-      return;
-    }
-
-    // Validate the email format before sending it to Firebase Authentication.
-    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-    if (!emailPattern.test(email.trim())) {
-      Alert.alert('Invalid email', 'Enter a valid email address, for example name@example.com.');
-      return;
-    }
-
-    // Require a strong password: 10+ characters, uppercase, lowercase,
-    // a number and a special character.
-    const strongPasswordPattern = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{10,}$/;
-    if (!strongPasswordPattern.test(password)) {
-      Alert.alert(
-        'Weak password',
-        'Use at least 10 characters, including uppercase and lowercase letters, a number and a special character.'
-      );
-      return;
-    }
-
-    if (password !== confirmPassword) {
-      Alert.alert(
-        'Password mismatch',
-        'Your passwords do not match.'
-      );
-
-      return;
-    }
-
-    setIsSubmitting(true);
-
-    try {
-      const userCredential =
-        await createUserWithEmailAndPassword(
-          auth,
-          email.trim().toLowerCase(),
-          password
-        );
-
-      await updateProfile(userCredential.user, {
-        displayName: fullName.trim(),
-      });
-
-      await setDoc(
-        doc(db, 'users', userCredential.user.uid),
-        {
-          uid: userCredential.user.uid,
-          fullName: fullName.trim(),
-          email: email.trim().toLowerCase(),
-          phone: phone.trim(),
-          role: selectedRole,
-          createdAt: serverTimestamp(),
-        }
-      );
-
-      // Send a verification email before allowing access to the platform.
-      await sendEmailVerification(userCredential.user);
-
-      setProfileRole(selectedRole);
-      setProfilePhone(phone.trim());
-      setProfileImageUrl(userCredential.user.photoURL || null);
-      setActivePackageId(null);
-
-      setFullName('');
-      setEmail('');
-      setPhone('');
-      setPassword('');
-      setConfirmPassword('');
-      setLoginEmail(email.trim().toLowerCase());
-
-      // Sign out until the user verifies the email address from their inbox.
-      await signOut(auth);
-      Alert.alert(
-        'Verify your email',
-        'We sent a verification link to your email address. Open that email, verify your account, then log in to eKasi Connect.'
-      );
-      setScreen('login');
-
-    } catch (error: any) {
-      console.log('REGISTRATION ERROR:', error);
-
-      let message = 'We could not create your account.';
-
-      if (error?.code === 'auth/email-already-in-use') {
-        message = 'This email address is already registered.';
-      } else if (error?.code === 'auth/invalid-email') {
-        message = 'Please enter a valid email address.';
-      } else if (error?.code === 'auth/weak-password') {
-        message = 'Please choose a stronger password.';
-      } else if (error?.code === 'permission-denied') {
-        message = 'Firestore denied permission to create your profile.';
-      }
-
-      Alert.alert('Registration failed', message);
-
-    } finally {
-      setIsSubmitting(false);
+  // Display messages correctly on web and Android.
+  const showMessage = (title: string, message: string) => {
+    if (Platform.OS === 'web') {
+      window.alert(`${title}\n\n${message}`);
+    } else {
+      Alert.alert(title, message);
     }
   };
+
+  // Check that all fields have been completed.
+  if (
+    !fullName.trim() ||
+    !email.trim() ||
+    !phone.trim() ||
+    !password ||
+    !confirmPassword
+  ) {
+    showMessage(
+      'Missing information',
+      'Please complete all registration fields.'
+    );
+    return;
+  }
+
+  // Validate email format.
+  const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+  if (!emailPattern.test(email.trim())) {
+    showMessage(
+      'Invalid email',
+      'Enter a valid email address, for example name@example.com.'
+    );
+    return;
+  }
+  // Validate South African phone numbers.
+// Accepts formats such as:
+// 0821234567
+// 082 123 4567
+// +27821234567
+// 27821234567
+
+const cleanPhone = phone.trim().replace(/[\s()-]/g, '');
+
+const southAfricanPhonePattern = /^(?:\+27|27|0)[1-9]\d{8}$/;
+
+if (!southAfricanPhonePattern.test(cleanPhone)) {
+  showMessage(
+    'Invalid phone number',
+    'Please enter a valid South African phone number, for example 082 123 4567 or +27 82 123 4567.'
+  );
+  return;
+}
+
+  // Require a strong password.
+  const strongPasswordPattern =
+    /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{10,}$/;
+
+  if (!strongPasswordPattern.test(password)) {
+    showMessage(
+      'Weak password',
+      'Use at least 10 characters, including uppercase and lowercase letters, a number and a special character.'
+    );
+    return;
+  }
+
+  // Check that both passwords match.
+  if (password !== confirmPassword) {
+    showMessage(
+      'Password mismatch',
+      'Your passwords do not match.'
+    );
+    return;
+  }
+
+  setIsSubmitting(true);
+
+  try {
+    // Create the Firebase Authentication account.
+    const userCredential = await createUserWithEmailAndPassword(
+      auth,
+      email.trim().toLowerCase(),
+      password
+    );
+
+    // Save the user's display name in Firebase Authentication.
+    await updateProfile(userCredential.user, {
+      displayName: fullName.trim(),
+    });
+
+    // Save the user's profile information in Firestore.
+    await setDoc(
+      doc(db, 'users', userCredential.user.uid),
+      {
+        uid: userCredential.user.uid,
+        fullName: fullName.trim(),
+        email: email.trim().toLowerCase(),
+        phone: phone.trim(),
+        role: selectedRole,
+        createdAt: serverTimestamp(),
+      }
+    );
+
+    // Update the user's application profile.
+    setProfileRole(selectedRole);
+    setProfilePhone(phone.trim());
+    setProfileImageUrl(userCredential.user.photoURL || null);
+    setActivePackageId(null);
+
+    // Clear the registration fields.
+    setFullName('');
+    setEmail('');
+    setPhone('');
+    setPassword('');
+    setConfirmPassword('');
+
+    // Save the email for the login screen.
+    setLoginEmail(email.trim().toLowerCase());
+
+    // The user is already signed in after registration.
+    // No email verification or sign-out is required.
+
+    showMessage(
+      'Registration successful',
+      'Your eKasi Connect account has been created successfully.'
+    );
+
+    // Navigate directly to the home screen.
+    setScreen('home');
+
+  } catch (error: any) {
+    console.log('REGISTRATION ERROR:', error);
+
+    let message = 'We could not create your account.';
+
+    if (error?.code === 'auth/email-already-in-use') {
+      message = 'This email address is already registered.';
+    } else if (error?.code === 'auth/invalid-email') {
+      message = 'Please enter a valid email address.';
+    } else if (error?.code === 'auth/weak-password') {
+      message = 'Please choose a stronger password.';
+    } else if (
+      error?.code === 'permission-denied' ||
+      error?.code === 'firestore/permission-denied'
+    ) {
+      message = 'Firestore denied permission to create your profile.';
+    }
+
+    showMessage('Registration failed', message);
+
+  } finally {
+    setIsSubmitting(false);
+  }
+};
+
 
   // ========================================
   // LOGIN FUNCTION
   // ========================================
 
-  const handleLogin = async () => {
-    if (isSubmitting) return;
+const handleLogin = async () => {
+  if (isSubmitting) return;
 
-    if (!loginEmail.trim() || !loginPassword) {
-      Alert.alert(
-        'Missing information',
-        'Please enter your email and password.'
-      );
-
-      return;
-    }
-
-    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-    if (!emailPattern.test(loginEmail.trim())) {
-      Alert.alert('Invalid email', 'Please enter a valid email address.');
-      return;
-    }
-
-    setIsSubmitting(true);
-
-    try {
-      const userCredential =
-        await signInWithEmailAndPassword(
-          auth,
-          loginEmail.trim().toLowerCase(),
-          loginPassword
-        );
-
-      // Do not let an unverified email enter the main application.
-      if (!userCredential.user.emailVerified) {
-        await sendEmailVerification(userCredential.user);
-        await signOut(auth);
-        Alert.alert(
-          'Email not verified',
-          'We have sent another verification link. Please verify your email before logging in.'
-        );
-        return;
-      }
-
-      // Retrieve the user's role from Firestore.
-      const userDocument = await getDoc(
-        doc(db, 'users', userCredential.user.uid)
-      );
-
-      if (userDocument.exists()) {
-        const userData = userDocument.data();
-
-        // The admin role is assigned manually in Firestore, never through registration.
-        setProfileRole(
-          userData.role === 'admin'
-            ? 'admin'
-            : userData.role === 'business_owner'
-              ? 'business_owner'
-              : 'community_member'
-        );
-
-        setProfilePhone(userData.phone || '');
-      }
-
-      // Load the user's current Firebase profile photo after login.
-      setProfileImageUrl(userCredential.user.photoURL || null);
-
-      // Restore the user's saved advertising package after login.
-      await loadUserSubscription(userCredential.user.uid);
-
-      setLoginPassword('');
-
-      setScreen('home');
-
-    } catch (error: any) {
-      console.log('LOGIN ERROR:', error);
-
-      let message = 'Login failed. Please check your details.';
-
-      if (error?.code === 'auth/invalid-credential') {
-        message = 'Incorrect email or password.';
-      } else if (error?.code === 'auth/user-not-found') {
-        message = 'No account was found with that email.';
-      }
-
-      Alert.alert('Login failed', message);
-
-    } finally {
-      setIsSubmitting(false);
+  // Display messages correctly on web and Android.
+  const showMessage = (title: string, message: string) => {
+    if (Platform.OS === 'web') {
+      window.alert(`${title}\n\n${message}`);
+    } else {
+      Alert.alert(title, message);
     }
   };
+
+  // Check that email and password have been entered.
+  if (!loginEmail.trim() || !loginPassword) {
+    showMessage(
+      'Missing information',
+      'Please enter your email and password.'
+    );
+    return;
+  }
+
+  // Validate the email format.
+  const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+  if (!emailPattern.test(loginEmail.trim())) {
+    showMessage(
+      'Invalid email',
+      'Please enter a valid email address.'
+    );
+    return;
+  }
+
+  setIsSubmitting(true);
+
+  try {
+    // Authenticate the user with Firebase.
+    const userCredential = await signInWithEmailAndPassword(
+      auth,
+      loginEmail.trim().toLowerCase(),
+      loginPassword
+    );
+
+    // Retrieve the user's role from Firestore.
+    const userDocument = await getDoc(
+      doc(db, 'users', userCredential.user.uid)
+    );
+
+    if (userDocument.exists()) {
+      const userData = userDocument.data();
+
+      // Restore the user's saved role.
+      setProfileRole(
+        userData.role === 'admin'
+          ? 'admin'
+          : userData.role === 'business_owner'
+            ? 'business_owner'
+            : 'community_member'
+      );
+
+      setProfilePhone(userData.phone || '');
+    } else {
+      showMessage(
+        'Profile not found',
+        'Your account profile could not be found. Please contact support.'
+      );
+
+      await signOut(auth);
+      return;
+    }
+
+    // Load the user's Firebase profile photo.
+    setProfileImageUrl(userCredential.user.photoURL || null);
+
+    // Restore the user's saved advertising package.
+    await loadUserSubscription(userCredential.user.uid);
+
+    setLoginPassword('');
+
+    // Navigate to the home screen after successful login.
+    setScreen('home');
+
+  } catch (error: any) {
+    console.log('LOGIN ERROR:', error);
+
+    let message = 'Login failed. Please check your details.';
+
+    if (
+      error?.code === 'auth/invalid-credential' ||
+      error?.code === 'auth/wrong-password' ||
+      error?.code === 'auth/invalid-login-credentials'
+    ) {
+      message = 'Incorrect email or password.';
+    } else if (error?.code === 'auth/user-not-found') {
+      message = 'No account was found with that email.';
+    } else if (error?.code === 'auth/too-many-requests') {
+      message = 'Too many attempts. Please try again later.';
+    } else if (error?.code === 'auth/network-request-failed') {
+      message = 'Network error. Please check your internet connection.';
+    }
+
+    showMessage('Login failed', message);
+
+  } finally {
+    setIsSubmitting(false);
+  }
+};
 
   // ========================================
   // LOAD BUSINESS ADVERTISEMENTS
@@ -652,55 +719,87 @@ export default function App() {
 // UPLOAD BUSINESS PHOTO TO CLOUDINARY
 // ==========================================
 
+
 const uploadBusinessImage = async (
   imageUri: string
 ): Promise<string> => {
   try {
-    // Step 1: Create an Expo File object.
-    const imageFile = new File(imageUri);
-
-    // Step 2: Confirm that the selected image exists.
-    if (!imageFile.exists) {
-      throw new Error('Selected business image does not exist.');
-    }
-
-    // Step 3: Create multipart form data.
+    // Step 1: Create FormData for Cloudinary.
     const formData = new FormData();
 
-    // Step 4: Attach the Expo File object.
-    // Expo SDK 58 supports this through expo/fetch.
-    formData.append('file', imageFile);
+    // Step 2: Attach the image differently depending on the platform.
+    if (Platform.OS === 'web') {
+      // WEB: Read the selected image as a browser Blob.
+      // This avoids the Expo File path error in Chrome.
+      const imageResponse = await fetch(imageUri);
 
-    // Step 5: Attach the unsigned Cloudinary preset.
+      if (!imageResponse.ok) {
+        throw new Error('Could not read the selected business image.');
+      }
+
+      const imageBlob = await imageResponse.blob();
+
+      if (imageBlob.size === 0) {
+        throw new Error('The selected business image is empty.');
+      }
+
+      // Determine the image filename and file type.
+      const imageExtension = imageBlob.type.split('/')[1] || 'jpg';
+      const fileName = `business-photo.${imageExtension}`;
+
+      // Attach the browser Blob to the upload form.
+      formData.append('file', imageBlob, fileName);
+
+    } else {
+      // ANDROID / iOS: Use Expo's File API.
+      const imageFile = new File(imageUri);
+
+      // Confirm that the selected image exists.
+      if (!imageFile.exists) {
+        throw new Error('Selected business image does not exist.');
+      }
+
+      // Attach the Expo File object.
+      formData.append('file', imageFile as any);
+    }
+
+    // Step 3: Attach the unsigned Cloudinary upload preset.
     formData.append(
       'upload_preset',
       CLOUDINARY_UPLOAD_PRESET
     );
+
     formData.append('api_key', CLOUDINARY_API_KEY);
 
-    // Step 6: Create the Cloudinary upload URL.
+    // Step 4: Create the Cloudinary upload URL.
     const uploadUrl =
       `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`;
 
     console.log('CLOUD NAME:', CLOUDINARY_CLOUD_NAME);
     console.log('UPLOAD PRESET:', CLOUDINARY_UPLOAD_PRESET);
+    console.log('PLATFORM:', Platform.OS);
     console.log('IMAGE URI:', imageUri);
-    console.log('IMAGE EXISTS:', imageFile.exists);
-    console.log('IMAGE TYPE:', imageFile.type);
 
-    // Step 7: Upload using Expo fetch.
-    const response = await expoFetch(uploadUrl, {
-      method: 'POST',
-      body: formData,
-    });
+    // Step 5: Upload the image.
+    // Chrome uses normal fetch; mobile uses Expo fetch.
+    const response =
+      Platform.OS === 'web'
+        ? await fetch(uploadUrl, {
+            method: 'POST',
+            body: formData,
+          })
+        : await expoFetch(uploadUrl, {
+            method: 'POST',
+            body: formData,
+          });
 
-    // Step 8: Read Cloudinary's response.
+    // Step 6: Read Cloudinary's response.
     const result = await response.json();
 
     console.log('CLOUDINARY STATUS:', response.status);
     console.log('CLOUDINARY RESPONSE:', result);
 
-    // Step 9: Check whether the upload succeeded.
+    // Step 7: Check whether the upload succeeded.
     if (!response.ok || !result.secure_url) {
       throw new Error(
         result?.error?.message ||
@@ -708,7 +807,7 @@ const uploadBusinessImage = async (
       );
     }
 
-    // Step 10: Return the online image URL.
+    // Step 8: Return the online image URL.
     console.log('BUSINESS IMAGE URL:', result.secure_url);
 
     return result.secure_url as string;
@@ -717,7 +816,8 @@ const uploadBusinessImage = async (
     console.log('BUSINESS IMAGE UPLOAD ERROR:', error);
     throw error;
   }
-}
+};
+
   // ========================================
   // CHANGE PROFILE PICTURE
   // ========================================
@@ -801,98 +901,137 @@ const uploadBusinessImage = async (
   // ADD BUSINESS ADVERTISEMENT
   // ========================================
 
-  const handleAddBusiness = async () => {
-    if (isSubmitting) return;
+  
+const handleAddBusiness = async () => {
+  // Prevent multiple submissions while an advertisement is being saved.
+  if (isSubmitting) return;
 
-    if (!auth.currentUser) {
-      Alert.alert(
-        'Login required',
-        'Please log in before advertising your business.'
-      );
-
-      setScreen('login');
-      return;
-    }
-
-    if (profileRole !== 'business_owner') {
-      Alert.alert(
-        'Business Owner account required',
-        'Only registered Business Owners can advertise.'
-      );
-
-      return;
-    }
-
-    if (
-      !businessName.trim() ||
-      !businessCategory.trim() ||
-      !businessDescription.trim() ||
-      !businessLocation.trim() ||
-      !businessPhone.trim()
-    ) {
-      Alert.alert(
-        'Missing information',
-        'Please complete all business details.'
-      );
-
-      return;
-    }
-
-    if (!selectedImageUri) {
-      Alert.alert(
-        'Business photo required',
-        'Please choose a photo for your business advertisement.'
-      );
-
-      return;
-    }
-
-    setIsSubmitting(true);
-
-    try {
-      // Upload the photo first. Firestore stores the returned Cloudinary URL.
-      const imageUrl = await uploadBusinessImage(selectedImageUri);
-
-      // These field names match the Firestore security rules.
-      await addDoc(collection(db, 'businesses'), {
-        ownerUid: auth.currentUser.uid,
-        businessName: businessName.trim(),
-        category: businessCategory.trim(),
-        description: businessDescription.trim(),
-        location: businessLocation.trim(),
-        phone: businessPhone.trim(),
-        imageUrl,
-        createdAt: serverTimestamp(),
-      });
-
-      // Clear the form after successful submission.
-      setBusinessName('');
-      setBusinessCategory('');
-      setBusinessDescription('');
-      setBusinessLocation('');
-      setBusinessPhone('');
-      setSelectedImageUri(null);
-
-      Alert.alert(
-        'Advertisement submitted',
-        'Your business is now visible in the Businesses section.'
-      );
-
-      await openBusinesses();
-
-    } catch (error: any) {
-      // Show the actual error so we can identify whether Cloudinary or Firestore failed.
-      console.log('BUSINESS ADVERTISEMENT ERROR:', error);
-
-      Alert.alert(
-        'Advertisement Error',
-        error?.message || String(error)
-      );
-
-    } finally {
-      setIsSubmitting(false);
+  // This helper displays messages in both the browser and Android.
+  const showMessage = (title: string, message: string) => {
+    if (Platform.OS === 'web') {
+      window.alert(`${title}\n\n${message}`);
+    } else {
+      Alert.alert(title, message);
     }
   };
+
+  // Store the logged-in user so we can safely use their UID.
+  const user = auth.currentUser;
+
+  // 1. Check whether the user is logged in.
+  if (!user) {
+    showMessage(
+      'Login required',
+      'Please log in before advertising your business.'
+    );
+
+    setScreen('login');
+    return;
+  }
+
+  // 2. Only Business Owners can advertise.
+  if (profileRole !== 'business_owner') {
+    showMessage(
+      'Business Owner account required',
+      'Only registered Business Owners can advertise.'
+    );
+
+    return;
+  }
+
+  // 3. Check that all required business details have been entered.
+  if (
+    !businessName.trim() ||
+    !businessCategory.trim() ||
+    !businessDescription.trim() ||
+    !businessLocation.trim() ||
+    !businessPhone.trim()
+  ) {
+    showMessage(
+      'Missing information',
+      'Please complete all business details before submitting.'
+    );
+
+    return;
+  }
+
+  // 4. Validate the South African contact number.
+  // Remove spaces, brackets, hyphens and the plus sign.
+  const phoneDigits = businessPhone.replace(/\D/g, '');
+
+  // Accept 10-digit local numbers or 11-digit numbers starting with 27.
+  const phonePattern = /^(0[1-9]\d{8}|27[1-9]\d{8})$/;
+
+  if (!phonePattern.test(phoneDigits)) {
+    showMessage(
+      'Invalid contact number',
+      'Please enter a valid South African number, for example 0791234567 or +27791234567.'
+    );
+
+    return;
+  }
+
+  // 5. A business photo is compulsory.
+  if (!selectedImageUri) {
+    showMessage(
+      'Business photo required',
+      'Please choose a photo for your business advertisement.'
+    );
+
+    return;
+  }
+
+  // Start the submission process.
+  setIsSubmitting(true);
+
+  try {
+    // Upload the selected photo to Cloudinary.
+    // The returned URL will be saved in Firestore.
+    const imageUrl = await uploadBusinessImage(selectedImageUri);
+
+    // Save the advertisement in the businesses collection.
+    await addDoc(collection(db, 'businesses'), {
+      ownerUid: user.uid,
+      businessName: businessName.trim(),
+      category: businessCategory.trim(),
+      description: businessDescription.trim(),
+      location: businessLocation.trim(),
+      phone: businessPhone.trim(),
+      imageUrl,
+      createdAt: serverTimestamp(),
+    });
+
+    // Clear the form after a successful submission.
+    setBusinessName('');
+    setBusinessCategory('');
+    setBusinessDescription('');
+    setBusinessLocation('');
+    setBusinessPhone('');
+    setSelectedImageUri(null);
+
+    // Show the success message.
+    showMessage(
+      'Advertisement submitted',
+      'Your business advertisement has been published successfully.'
+    );
+
+    // Return to the Businesses directory and reload the listings.
+    await openBusinesses();
+
+  } catch (error: any) {
+    // Log the actual error to help us troubleshoot Firebase or Cloudinary.
+    console.log('BUSINESS ADVERTISEMENT ERROR:', error);
+
+    showMessage(
+      'Advertisement failed',
+      error?.message || 'We could not submit your advertisement. Please try again.'
+    );
+
+  } finally {
+    // Re-enable the button whether submission succeeds or fails.
+    setIsSubmitting(false);
+  }
+};
 
   // ========================================
   // LOAD JOB ADVERTISEMENTS
@@ -971,80 +1110,244 @@ const uploadBusinessImage = async (
   };
 
   // Create a new job or update the selected owner's existing job.
-  const handleSaveJob = async () => {
-    if (isSubmitting) return;
-    if (!auth.currentUser) {
-      Alert.alert('Login required', 'Please log in before posting a job.');
-      setScreen('login');
-      return;
-    }
-    if (profileRole !== 'business_owner') {
-      Alert.alert('Business Owner account required', 'Only Business Owners can post job advertisements.');
-      return;
-    }
-    if (!jobTitle.trim() || !jobCompanyName.trim() || !jobDescription.trim() ||
-        !jobLocation.trim() || !jobEmploymentType.trim() || !jobSalary.trim() ||
-        !jobApplicationPhone.trim() || !jobApplicationEmail.trim()) {
-      Alert.alert('Missing information', 'Please complete all job advertisement fields.');
-      return;
-    }
-    setIsSubmitting(true);
-    try {
-      const jobData = {
-        jobTitle: jobTitle.trim(),
-        companyName: jobCompanyName.trim(),
-        description: jobDescription.trim(),
-        location: jobLocation.trim(),
-        employmentType: jobEmploymentType.trim(),
-        salary: jobSalary.trim(),
-        applicationPhone: jobApplicationPhone.trim(),
-        applicationEmail: jobApplicationEmail.trim().toLowerCase(),
-      };
-      if (editingJobId) {
-        // Security rules allow owners to update only their own job's editable fields.
-        await updateDoc(doc(db, 'jobs', editingJobId), jobData);
-        Alert.alert('Job updated', 'Your job advertisement has been updated.');
-      } else {
-        await addDoc(collection(db, 'jobs'), {
-          ownerUid: auth.currentUser.uid,
-          ...jobData,
-          createdAt: serverTimestamp(),
-        });
-        Alert.alert('Job published', 'Your job advertisement is now available to the community.');
-      }
-      resetJobForm();
-      setShowMyJobsOnly(false);
-      setScreen('jobs');
-      await loadJobs();
-    } catch (error: any) {
-      console.log('SAVE JOB ERROR:', error);
-      Alert.alert('Job advertisement error', error?.message || 'We could not save this job.');
-    } finally {
-      setIsSubmitting(false);
+  
+const handleSaveJob = async () => {
+  if (isSubmitting) return;
+
+  // Display messages correctly in Chrome and on mobile.
+  const showMessage = (title: string, message: string) => {
+    if (Platform.OS === 'web') {
+      window.alert(`${title}\n\n${message}`);
+    } else {
+      Alert.alert(title, message);
     }
   };
 
-  const handleDeleteJob = (job: JobListing) => {
-    Alert.alert('Delete job', `Are you sure you want to delete "${job.jobTitle}"?`, [
-      { text: 'Cancel', style: 'cancel' },
+  const user = auth.currentUser;
+
+  // Check whether the user is logged in.
+  if (!user) {
+    showMessage('Login required', 'Please log in before posting a job.');
+    setScreen('login');
+    return;
+  }
+
+  // Only Business Owners can post jobs.
+  if (profileRole !== 'business_owner') {
+    showMessage(
+      'Business Owner account required',
+      'Only Business Owners can post job advertisements.'
+    );
+    return;
+  }
+
+  // Check that all required fields are completed.
+  if (
+    !jobTitle.trim() ||
+    !jobCompanyName.trim() ||
+    !jobDescription.trim() ||
+    !jobLocation.trim() ||
+    !jobEmploymentType.trim() ||
+    !jobSalary.trim() ||
+    !jobApplicationPhone.trim() ||
+    !jobApplicationEmail.trim()
+  ) {
+    showMessage(
+      'Missing information',
+      'Please complete all job advertisement fields.'
+    );
+    return;
+  }
+
+  // Validate the South African phone number.
+  const phoneDigits = jobApplicationPhone.replace(/\D/g, '');
+  const phonePattern = /^(0[1-9]\d{8}|27[1-9]\d{8})$/;
+
+  if (!phonePattern.test(phoneDigits)) {
+    showMessage(
+      'Invalid phone number',
+      'Enter a valid South African number, for example 0791234567 or +27791234567.'
+    );
+    return;
+  }
+
+  // Validate the application email.
+  const email = jobApplicationEmail.trim().toLowerCase();
+  const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+  if (!emailPattern.test(email)) {
+    showMessage(
+      'Invalid email address',
+      'Please enter a valid application email address.'
+    );
+    return;
+  }
+
+  // Accept a positive salary or the word Negotiable.
+  const salaryValue = jobSalary.trim();
+  const normalizedSalary = salaryValue.replace(/[R,\s]/gi, '');
+  const salaryIsNegotiable = salaryValue.toLowerCase() === 'negotiable';
+  const salaryIsValid =
+    normalizedSalary !== '' &&
+    Number.isFinite(Number(normalizedSalary)) &&
+    Number(normalizedSalary) > 0;
+
+  if (!salaryIsNegotiable && !salaryIsValid) {
+    showMessage(
+      'Invalid salary',
+      'Enter a positive salary amount, for example R8000, or enter Negotiable.'
+    );
+    return;
+  }
+
+  // Start saving only after validation succeeds.
+  setIsSubmitting(true);
+
+  try {
+    const jobData = {
+      jobTitle: jobTitle.trim(),
+      companyName: jobCompanyName.trim(),
+      description: jobDescription.trim(),
+      location: jobLocation.trim(),
+      employmentType: jobEmploymentType.trim(),
+      salary: salaryValue,
+      applicationPhone: jobApplicationPhone.trim(),
+      applicationEmail: email,
+    };
+
+    // Update an existing job.
+    if (editingJobId) {
+      await updateDoc(doc(db, 'jobs', editingJobId), jobData);
+      showMessage('Job updated', 'Your job advertisement has been updated.');
+    } else {
+      // Publish a new job.
+      await addDoc(collection(db, 'jobs'), {
+        ownerUid: user.uid,
+        ...jobData,
+        createdAt: serverTimestamp(),
+      });
+
+      showMessage(
+        'Job published',
+        'Your job advertisement is now available to the community.'
+      );
+    }
+
+    // Reset the form and return to the jobs list.
+    resetJobForm();
+    setShowMyJobsOnly(false);
+    setScreen('jobs');
+    await loadJobs();
+
+  } catch (error: any) {
+    console.log('SAVE JOB ERROR:', error);
+    showMessage(
+      'Job advertisement error',
+      error?.message || 'We could not save this job. Please try again.'
+    );
+  } finally {
+    setIsSubmitting(false);
+  }
+};
+
+  
+const handleDeleteJob = (job: JobListing) => {
+  // Make sure the user is logged in.
+  const user = auth.currentUser;
+
+  if (!user) {
+    if (Platform.OS === 'web') {
+      window.alert('Please log in before deleting a job.');
+    } else {
+      Alert.alert('Login required', 'Please log in before deleting a job.');
+    }
+    return;
+  }
+
+  // Only the owner of the job can delete it.
+  if (job.ownerUid !== user.uid || profileRole !== 'business_owner') {
+    if (Platform.OS === 'web') {
+      window.alert('You are not authorised to delete this job.');
+    } else {
+      Alert.alert('Access denied', 'You are not authorised to delete this job.');
+    }
+    return;
+  }
+
+  // This function performs the actual Firestore deletion.
+  const deleteJobNow = async () => {
+    try {
+      await deleteDoc(doc(db, 'jobs', job.id));
+
+      // Remove the deleted job from the displayed list.
+      setJobs((currentJobs) =>
+        currentJobs.filter((item) => item.id !== job.id)
+      );
+
+      // Clear selected job if it was the one deleted.
+      if (selectedJob?.id === job.id) {
+        setSelectedJob(null);
+      }
+
+      // Return to the jobs list if necessary.
+      if (screen === 'jobDetails') {
+        setScreen('jobs');
+      }
+
+      // Show success message.
+      if (Platform.OS === 'web') {
+        window.alert('Your job advertisement has been deleted.');
+      } else {
+        Alert.alert('Job deleted', 'Your job advertisement has been removed.');
+      }
+
+    } catch (error: any) {
+      console.log('DELETE JOB ERROR:', error);
+
+      const errorMessage =
+        error?.message || 'We could not delete this job.';
+
+      if (Platform.OS === 'web') {
+        window.alert(`Delete failed\n\n${errorMessage}`);
+      } else {
+        Alert.alert('Delete failed', errorMessage);
+      }
+    }
+  };
+
+  // Use browser confirmation on web.
+  if (Platform.OS === 'web') {
+    const confirmed = window.confirm(
+      `Are you sure you want to delete "${job.jobTitle}"?`
+    );
+
+    if (confirmed) {
+      void deleteJobNow();
+    }
+
+    return;
+  }
+
+  // Use the native confirmation dialog on Android and iOS.
+  Alert.alert(
+    'Delete job',
+    `Are you sure you want to delete "${job.jobTitle}"?`,
+    [
+      {
+        text: 'Cancel',
+        style: 'cancel',
+      },
       {
         text: 'Delete',
         style: 'destructive',
-        onPress: async () => {
-          try {
-            await deleteDoc(doc(db, 'jobs', job.id));
-            setJobs((currentJobs) => currentJobs.filter((item) => item.id !== job.id));
-            if (selectedJob?.id === job.id) setSelectedJob(null);
-            Alert.alert('Job deleted', 'The job advertisement has been removed.');
-            if (screen === 'jobDetails') setScreen('jobs');
-          } catch (error: any) {
-            console.log('DELETE JOB ERROR:', error);
-            Alert.alert('Delete failed', error?.message || 'We could not delete this job.');
-          }
+        onPress: () => {
+          void deleteJobNow();
         },
       },
-    ]);
-  };
+    ]
+  );
+};
+
 
   // ========================================
   // ADVERTISING PACKAGE NAVIGATION
@@ -1327,7 +1630,9 @@ const uploadBusinessImage = async (
   // MAIN APP INTERFACE
   // ========================================
 
+  
   return (
+  <SafeAreaProvider>
     <SafeAreaView style={styles.container}>
       <StatusBar barStyle="light-content" />
 
@@ -2693,8 +2998,11 @@ const uploadBusinessImage = async (
           </View>
         )}
 
-      </KeyboardAvoidingView>
+            </KeyboardAvoidingView>
     </SafeAreaView>
+  </SafeAreaProvider>
+  
+
   );
 }
 

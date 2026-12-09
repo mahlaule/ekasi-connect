@@ -31,7 +31,7 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 
-type ServiceRole = 'community_member' | 'business_owner';
+type ServiceRole = 'community_member' | 'business_owner'| 'admin';
 
 type ServiceListing = {
   id: string;

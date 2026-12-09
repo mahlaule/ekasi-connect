@@ -3,6 +3,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { fetch as expoFetch } from 'expo/fetch';
 import { File } from 'expo-file-system';
 import { auth, db } from './firebaseConfig';
+
 import {
   CLOUDINARY_API_KEY,
   CLOUDINARY_CLOUD_NAME,
@@ -18,6 +19,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  Platform,
   View,
 } from 'react-native';
 import {
@@ -31,7 +33,7 @@ import {
 } from 'firebase/firestore';
 
 type ProjectStatus = 'Open' | 'In Progress' | 'Completed';
-type ProjectRole = 'community_member' | 'business_owner';
+type ProjectRole = 'community_member' | 'business_owner' | 'admin';
 
 type ProjectListing = {
   id: string;
@@ -142,21 +144,58 @@ export default function ProjectsScreen({ profileRole, profilePhone, onBack }: Pr
     }
   };
 
-  const uploadProjectImage = async (uri: string): Promise<string> => {
-    const file = new File(uri);
-    if (!file.exists) throw new Error('The selected project photo could not be found.');
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('upload_preset', CLOUDINARY_UPLOAD_PRESET);
-    formData.append('api_key', CLOUDINARY_API_KEY);
-    const url = `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`;
-    const response = await expoFetch(url, { method: 'POST', body: formData });
-    const result = await response.json();
-    if (!response.ok || !result.secure_url) {
-      throw new Error(result?.error?.message || 'Cloudinary could not upload the project photo.');
+  
+// Upload the selected project photo to Cloudinary.
+// This version supports both web browsers and Android.
+const uploadProjectImage = async (uri: string): Promise<string> => {
+  const formData = new FormData();
+
+  if (Platform.OS === 'web') {
+    // On web, convert the selected image URI into a Blob.
+    const imageResponse = await fetch(uri);
+
+    if (!imageResponse.ok) {
+      throw new Error('Could not read the selected project photo.');
     }
-    return result.secure_url as string;
-  };
+
+    const imageBlob = await imageResponse.blob();
+
+    formData.append('file', imageBlob, 'project-photo.jpg');
+  } else {
+    // On Android, use the local image URI directly.
+    formData.append(
+      'file',
+      {
+        uri,
+        name: 'project-photo.jpg',
+        type: 'image/jpeg',
+      } as any
+    );
+  }
+
+  // Add Cloudinary upload credentials.
+  formData.append('upload_preset', CLOUDINARY_UPLOAD_PRESET);
+  formData.append('api_key', CLOUDINARY_API_KEY);
+
+  const url = `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`;
+
+  // Upload the image.
+  const response = await fetch(url, {
+    method: 'POST',
+    body: formData,
+  });
+
+  const result = await response.json();
+
+  if (!response.ok || !result.secure_url) {
+    throw new Error(
+      result.error?.message || 'Cloudinary could not upload the project photo.'
+    );
+  }
+
+  return result.secure_url as string;
+};
+
 
   const resetForm = () => {
     setEditingId(null);
@@ -196,54 +235,131 @@ export default function ProjectsScreen({ profileRole, profilePhone, onBack }: Pr
     setShowForm(true);
   };
 
-  const saveProject = async () => {
-    if (saving) return;
-    const user = auth.currentUser;
-    if (!user) {
-      Alert.alert('Login required', 'Please log in before saving a project.');
-      return;
+const saveProject = async () => {
+  if (saving) return;
+
+  // Display messages on both web and Android.
+  const showMessage = (title: string, message: string) => {
+    if (Platform.OS === 'web') {
+      window.alert(`${title}\n\n${message}`);
+    } else {
+      Alert.alert(title, message);
     }
-    if (!title.trim() || !description.trim() || !location.trim() || !contactPhone.trim()) {
-      Alert.alert('Missing information', 'Please enter the project title, description, location and contact number.');
-      return;
-    }
-    setSaving(true);
-    try {
-      // Upload a newly selected image; otherwise keep the existing image URL when editing.
-      const imageUrl = imageUri ? await uploadProjectImage(imageUri) : existingImageUrl;
-      const projectData = {
-        title: title.trim(),
-        category,
-        description: description.trim(),
-        location: location.trim(),
-        contactPhone: contactPhone.trim(),
-        imageUrl,
-        status,
-        updatedAt: serverTimestamp(),
-      };
-      if (editingId) {
-        await updateDoc(doc(db, 'projects', editingId), projectData);
-        Alert.alert('Project updated', 'Your community project has been updated.');
-      } else {
-        await addDoc(collection(db, 'projects'), {
+  };
+
+  const user = auth.currentUser;
+
+  // 1. Check whether the user is logged in.
+  if (!user) {
+    showMessage(
+      'Login required',
+      'Please log in before publishing a project.'
+    );
+    return;
+  }
+
+  // 2. Validate required fields.
+  if (
+    !title.trim() ||
+    !description.trim() ||
+    !location.trim() ||
+    !contactPhone.trim()
+  ) {
+    showMessage(
+      'Missing information',
+      'Please enter the project title, description, location and contact number.'
+    );
+    return;
+  }
+
+  // 3. Validate contact number.
+  const phonePattern = /^[+]?[\d\s()-]{9,20}$/;
+
+  if (!phonePattern.test(contactPhone.trim())) {
+    showMessage(
+      'Invalid contact number',
+      'Please enter a valid contact number.'
+    );
+    return;
+  }
+
+  // 4. Require a photo when creating a new project.
+  if (!editingId && !imageUri) {
+    showMessage(
+      'Project photo required',
+      'Please select a photo for your project.'
+    );
+    return;
+  }
+
+  setSaving(true);
+
+  try {
+    // Upload the selected photo or retain the existing image when editing.
+    const imageUrl = imageUri
+      ? await uploadProjectImage(imageUri)
+      : existingImageUrl;
+
+    const projectData = {
+      title: title.trim(),
+      category,
+      description: description.trim(),
+      location: location.trim(),
+      contactPhone: contactPhone.trim(),
+      imageUrl,
+      status,
+      updatedAt: serverTimestamp(),
+    };
+
+    if (editingId) {
+      // Update an existing project.
+      await updateDoc(
+        doc(db, 'projects', editingId),
+        projectData
+      );
+
+      showMessage(
+        'Project updated successfully!',
+        'Your community project has been updated.'
+      );
+    } else {
+      // Publish a new project.
+      await addDoc(
+        collection(db, 'projects'),
+        {
           ...projectData,
           ownerUid: user.uid,
           ownerName: user.displayName || 'Community member',
           createdAt: serverTimestamp(),
-        });
-        Alert.alert('Project published', 'Your project is now visible to the community.');
-      }
-      resetForm();
-      setShowForm(false);
-      setMyProjectsOnly(false);
-      await loadProjects();
-    } catch (error: any) {
-      console.log('SAVE PROJECT ERROR:', error);
-      Alert.alert('Could not save project', error?.message || 'Please check your connection and try again.');
-    } finally {
-      setSaving(false);
+        }
+      );
+
+      showMessage(
+        'Project published successfully!',
+        'Your project is now available to the community.'
+      );
     }
-  };
+
+    // Clear the form and refresh the project list.
+    resetForm();
+    setShowForm(false);
+    setMyProjectsOnly(false);
+
+    await loadProjects();
+
+  } catch (error: any) {
+    console.log('SAVE PROJECT ERROR:', error);
+
+    showMessage(
+      'Could not save project',
+      error?.message || 'Please check your connection and try again.'
+    );
+
+  } finally {
+    setSaving(false);
+  }
+};
+
 
   const removeProject = (project: ProjectListing) => {
     Alert.alert('Delete project', `Are you sure you want to delete "${project.title}"?`, [
